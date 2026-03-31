@@ -23,8 +23,9 @@ st.markdown(
         border-radius: 6px;
         padding: 1rem 1.2rem;
         margin-bottom: 0.75rem;
+        color: #111111 !important;
     }
-    .insight-card.trend  { border-color: #22c55e; }
+    .insight-card.trend   { border-color: #22c55e; }
     .insight-card.anomaly { border-color: #f97316; }
     .badge {
         display: inline-block;
@@ -34,9 +35,9 @@ st.markdown(
         font-weight: 600;
         margin-left: 8px;
     }
-    .badge-high    { background:#dcfce7; color:#166534; }
-    .badge-medium  { background:#fef9c3; color:#854d0e; }
-    .badge-low     { background:#fee2e2; color:#991b1b; }
+    .badge-high   { background:#dcfce7; color:#166534; }
+    .badge-medium { background:#fef9c3; color:#854d0e; }
+    .badge-low    { background:#fee2e2; color:#991b1b; }
     </style>
     """,
     unsafe_allow_html=True,
@@ -44,56 +45,17 @@ st.markdown(
 
 # ── Header ────────────────────────────────────────────────────────────────────
 st.title("📊 Chart Insights Generator")
-st.caption("Upload any chart image and get plain-English insights powered by a local or free cloud LLM.")
+st.caption("Upload any chart image and get plain-English insights powered by Ollama + LLaVA.")
 
-# ── Sidebar — settings ────────────────────────────────────────────────────────
+# ── Sidebar ───────────────────────────────────────────────────────────────────
 with st.sidebar:
     st.header("⚙️ Settings")
 
-    provider = st.selectbox(
-        "LLM Provider",
-        ["ollama", "groq", "replicate"],
-        help=(
-            "**Ollama** — runs locally, no API key needed.\n\n"
-            "**Groq** — free cloud API (GROQ_API_KEY in .env).\n\n"
-            "**Replicate** — requires REPLICATE_API_TOKEN."
-        ),
+    ollama_host = st.text_input(
+        "Ollama host",
+        value=os.environ.get("OLLAMA_HOST", "http://localhost:11434"),
     )
-
-    if provider == "ollama":
-        model = st.selectbox(
-            "Model",
-            ["llava", "llama3.2-vision", "moondream", "bakllava"],
-            help="Make sure the model is pulled: `ollama pull <model>`",
-        )
-        ollama_host = st.text_input(
-            "Ollama host", value=os.environ.get("OLLAMA_HOST", "http://localhost:11434")
-        )
-        os.environ["OLLAMA_HOST"] = ollama_host
-
-    elif provider == "groq":
-        groq_key = st.text_input(
-            "GROQ_API_KEY",
-            value=os.environ.get("GROQ_API_KEY", ""),
-            type="password",
-            help="Free key from https://console.groq.com",
-        )
-        if groq_key:
-            os.environ["GROQ_API_KEY"] = groq_key
-        model = st.selectbox(
-            "Model",
-            ["llama-3.2-11b-vision-preview", "llama-3.2-90b-vision-preview"],
-        )
-
-    else:  # replicate
-        rep_token = st.text_input(
-            "REPLICATE_API_TOKEN",
-            value=os.environ.get("REPLICATE_API_TOKEN", ""),
-            type="password",
-        )
-        if rep_token:
-            os.environ["REPLICATE_API_TOKEN"] = rep_token
-        model = None
+    os.environ["OLLAMA_HOST"] = ollama_host
 
     st.divider()
     verbose = st.checkbox("Show processing steps", value=False)
@@ -122,25 +84,10 @@ with col_results:
         run_btn = st.button("✨ Generate Insights", type="primary", use_container_width=True)
 
         if run_btn:
-            # Validate provider credentials before running
-            if provider == "groq" and not os.environ.get("GROQ_API_KEY"):
-                st.error("Enter your GROQ_API_KEY in the sidebar.")
-                st.stop()
-            if provider == "replicate" and not os.environ.get("REPLICATE_API_TOKEN"):
-                st.error("Enter your REPLICATE_API_TOKEN in the sidebar.")
-                st.stop()
+            from chart_insights.llm import OllamaProvider
 
-            # Build provider
-            from chart_insights.llm import OllamaProvider, GroqProvider, ReplicateProvider
+            llm = OllamaProvider(model="llava")
 
-            if provider == "ollama":
-                llm = OllamaProvider(model=model)
-            elif provider == "groq":
-                llm = GroqProvider(model=model)
-            else:
-                llm = ReplicateProvider()
-
-            # Save upload to a temp file (pipeline needs a path)
             suffix = os.path.splitext(uploaded.name)[1] or ".png"
             with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
                 tmp.write(uploaded.getvalue())
@@ -159,18 +106,21 @@ with col_results:
                 from chart_insights.models import ChartInsights
 
                 with st.spinner("Extracting metadata…"):
-                    _log("🔍 Extracting axis labels, title, and tick values via OCR…")
+                    if verbose:
+                        _log("🔍 Extracting axis labels, title, and tick values via OCR…")
                     metadata = preprocessor.extract_metadata(tmp_path)
 
                 with st.spinner("Detecting chart type…"):
                     chart_type = chart_type_detector.detect(tmp_path, metadata)
                     metadata.chart_type = chart_type
-                    _log(f"📐 Detected chart type: **{chart_type}**")
-                    if metadata.title:
-                        _log(f"🏷️ Title: *{metadata.title}*")
+                    if verbose:
+                        _log(f"📐 Detected chart type: **{chart_type}**")
+                        if metadata.title:
+                            _log(f"🏷️ Title: *{metadata.title}*")
 
-                with st.spinner(f"Calling {provider} ({model or 'default'})…"):
-                    _log(f"🤖 Sending to {provider}…")
+                with st.spinner("Analysing with LLaVA…"):
+                    if verbose:
+                        _log("🤖 Sending image to Ollama (llava)…")
                     prompt = prompts.build_prompt(chart_type, metadata)
                     raw = llm.analyze(tmp_path, prompt, metadata)
 
